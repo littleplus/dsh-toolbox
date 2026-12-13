@@ -10,6 +10,14 @@ dsh plugin --profile desktop add @littleplus/dsh-toolbox
 
 安装后 profile 的 `dsh.profile.bundles` 会自动追加本包，`dsh.bundle.patch` 指向的 `cordis.patch.yml` 随之生效（往插件树里插入一行 `id: toolbox`）。左侧栏出现「工具箱」即装好；面板读写的是 profile 自己的 patch 层。
 
+## 版本要求
+
+0.2.1 起要求 DSH `^0.3.0-rc.1`（`package.json` 的 `engines.dsh`）。原因：DSH 0.2.3-alpha.2 把工具执行器改成了"根工具注册表"（`@deepseek-ai/dsh-tool-registry-native`），`ctx.tools.schemas()` 被移除，全局工具名改由 `ctx.tools.getAll()`（不带 scope）读取。0.2.0 只在 DSH ≤ 0.2.2 上可用；0.3.x 请装 0.2.1 及以上。
+
+## 已知限制：只管「全局注册」的工具
+
+本插件按**全局注册表**（`ctx.tools.getAll()`，不带 scope）认领工具名。Web/Desktop profile 里 `read`、`glob`、`grep`、`bash`/`pwsh`、`web_*` 等内置工具是**按 agent preset 作用域注册**的，不在全局层，所以本插件看不到、也管不到它们（0.2.x 时代同样如此，不是 0.3 的回归）。MCP 工具、第三方插件注册的全局工具不受影响——本文档里的 OpenViking / dsh_im / browser 例子都属这一类。因此面板上的"工具数"可能少于某个会话里实际可调用的工具数。
+
 ## 三种状态
 
 | status | 行为 |
@@ -42,7 +50,7 @@ dsh plugin --profile desktop add @littleplus/dsh-toolbox
 
 左侧栏「工具箱」里：
 
-- **工具状态表**（默认展示）：面板顶部按名字密排**全部**工具，颜色就是它们经过本插件处理后的实际状态——正常色=会进模型上下文，灰色删除线=被 `close` 禁用，灰色虚线=被 `request` 收在按需入口后面（新会话默认隐藏）。鼠标悬停显示它归哪个分组管。
+- **工具状态表**（默认展示）：面板顶部按名字密排**全部全局注册的工具**（见上一节的限制），颜色就是它们经过本插件处理后的实际状态——正常色=会进模型上下文，灰色删除线=被 `close` 禁用，灰色虚线=被 `request` 收在按需入口后面（新会话默认隐藏）。鼠标悬停显示它归哪个分组管。
 - **列表**：每个分组一节，带序号、状态、正则、当前实时命中的工具名（调正则时一眼能看到效果）。
 - **新增**：右上「新增分组」→ 填 id、正则、描述、选状态。正则边输边预览命中结果，预览按"这一行会落在哪个位置"模拟，所以加在末尾的新组会如实显示"被上面的组挡掉了几个"。
 - **修改**：卡片上的「编辑」就地展开表单，四个字段都能改；改 id 会按旧 id 定位那一行并替换。
@@ -121,6 +129,7 @@ dsh plugin --profile desktop add @littleplus/dsh-toolbox
 ## 设计取舍（为什么这么实现）
 
 - **隐藏必须走 `ctx.tools.restrict()`**，且只能从 scoped ctx 施加，所以每个 agent 挂一个声明了 `inject: ['tools']` 的微型插件，由它在 agent 作用域里注册限制和入口工具；agent 销毁时 effect 自动解绑。`tools.guard()` 做不到这件事——它只拒绝调用，省不下上下文。
+- **全局工具名用 `ctx.tools.getAll()`（不带 scope）读**：带 scope 的 `getAll(scope)` 返回的是该会话"限制之后"的视图，用它算认领会在施加 deny 之后自己缩水、来回震荡；不带 scope 才是全局注册项，等价于已移除的 `schemas()`。0.3 的 `restrict({ deny })` 允许 deny 尚未出现的名字，所以这个视角可以放心使用。
 - **挂载必须等完成**：`ctx.plugin()` 的 apply 是异步排队的，`agent/created` 监听器要 `await` 它，否则新会话的**第一次**请求会抢在限制生效前装配出完整工具列表（等于没隐藏）。这条是踩出来的。
 - **`open` 组也要参与认领**：如果只在"需要隐藏的组"里算，`open` 就无法保护工具；所以控制器同时存"全部分组（按序，含 open）"和"需要动作的分组（不含 open）"两份视图。
 - **展开 = 撤回本组那条 deny**。没有"注入 schema 文本"这种旁路：工具列表本身变了，模型下一 step 就能直接调用。
@@ -131,16 +140,47 @@ dsh plugin --profile desktop add @littleplus/dsh-toolbox
 - **不自己写 YAML**：CRUD 全部交给 `configEditor.edit()`，注释、`!!js` 表达式、文件锁、失败回滚都由宿主负责。
 - **不引 zod**：Remote 的 wire 描述符手写，入参用 `lib/codec.js` 里的最小 strict codec（宿主与客户端都只要求 `create().parse(value)`），所以这个包没有 `dependencies`。
 
+## 发布（GitHub Actions）
+
+仓库带两份工作流：
+
+- `.github/workflows/ci.yml`：push 到默认分支或 PR 时跑语法检查、`npm test`、`npm pack --dry-run`。
+- `.github/workflows/release.yml`：push `v*` tag（或手动触发）后跑测试、打包 tgz + sha256，创建 GitHub Release、发布到 npm（`--provenance --access public`）。
+
+发版前需要在 npmjs.com 配置 **Trusted Publisher（OIDC）**，不再使用 `NPM_TOKEN`：
+
+- 打开包 `@littleplus/dsh-toolbox` 的 **Settings → Trusted Publisher → GitHub Actions**，填写：
+  - **Organization or user**：`littleplus`
+  - **Repository**：`dsh-toolbox`
+  - **Workflow filename**：`release.yml`
+  - **Allowed actions**：勾选 `npm publish`
+- 工作流使用 Node 24 + 固定 npm `11.21.3`（可信发布要求 npm ≥ 11.5.1、Node ≥ 22.14），发布时由 GitHub Actions 的 OIDC 换取短期 npm 凭证，无需长期 token。
+- 仓库需要是 **public**，且 `package.json` 的 `repository` 与 GitHub 仓库一致，否则 npm provenance 会失败。
+- 本仓库主仓在自建 Gitea，GitHub 是公开镜像：tag 需要同步到 GitHub 后才会触发工作流。
+- 先把 `package.json` 的 `version` 改成新版本并提交，再打 tag：
+
+```bash
+git tag v0.2.1
+git push origin v0.2.1
+```
+
+workflow 会拒绝 tag 与 `package.json` 版本不一致、以及 npm 上已存在的版本；只想补建/更新 GitHub Release 时，可手动触发 Release 并勾选 `skip_published`。
+
+如果 tag 已经推上去、之后才补 npm 认证配置，不必移动 tag：在 GitHub Actions 里手动触发 **Release**，`tag` 填已有的 `vX.Y.Z` 即可；workflow 会读取默认分支上的最新 workflow 文件，再检出该 tag 的代码。
+
 ## 开发
 
 ```bash
 cd dsh-toolbox
-npm test                    # 等价于依次跑下面三个文件
+npm test                    # 等价于依次跑下面四个文件
 node test/core.test.mjs     # 归一化 / 匹配 / 按序认领 / 隐藏集合判定
+node test/host-integration.test.mjs  # 宿主接线：fake tools 服务（0.3 契约）→ 隐藏/入口工具/展开/工具变化
 node test/panel.test.mjs    # 面板服务的增删改移：落盘形状、校验、改 id、顺序、预览、形态保留
 node test/client.test.mjs   # 浏览器半区冒烟：bundle 求值、槽位注册、Remote 描述符校验、主题令牌
 ```
 
 `client.test.mjs` 用假的 `window`/`react` 在 Node 里跑一遍 `client.js`，专治两类难查的问题：客户端多要求一个外部模块（宿主会静默不加载）、以及 Remote 描述符的入参 codec 不合格（点开面板才报 `has no strict codec`）。
+
+`test/integration/` 是可选的真实依赖验证（需要联网安装 `@deepseek-ai/cordis`、`dsh-tools`、`dsh-tool-registry-native` 等 DSH 0.3 包），用来确认插件在真实工具注册表上的行为；它不在 `npm test` 与 CI 里跑，用法见该目录 `RESULT.md`。
 
 宿主半区依赖：`ctx.tools`。面板通道需要 `typert` 与 `configEditor`（Web/Desktop profile 默认都有）：缺 `configEditor` 时面板退化为只读。

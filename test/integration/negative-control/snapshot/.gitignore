@@ -1,0 +1,4 @@
+# Frozen pre-fix plugin source, extracted from git HEAD on demand.
+# Regenerate with: node ../negative-control/run.mjs  (it calls extract.mjs)
+*
+!.gitignore

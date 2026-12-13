@@ -1,0 +1,69 @@
+# CI：测试 + 打包校验。
+# 不依赖任何 secret，来自 fork 的 PR 也能完整跑完；权限只读。
+name: CI
+
+on:
+  # 推送到默认分支（本仓库当前是 master，同时保留 main 以防以后改名）
+  push:
+    branches: [master, main]
+  # 所有 PR
+  pull_request:
+  # 手动重跑
+  workflow_dispatch:
+
+# 最小权限：CI 只需要读仓库内容
+permissions:
+  contents: read
+
+# 同一分支连续推送时取消上一轮，省 runner 时间
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # engines 要求 >=20：20 覆盖最低支持版本，22 覆盖当前新版本
+        node: [20, 22]
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 本包零第三方依赖，但有 lockfile：npm ci 只校验锁文件，不会引入多余安装
+      - name: 安装依赖
+        run: |
+          if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+            npm ci --no-audit --no-fund
+          elif node -e "const p=require('./package.json');const d={...p.dependencies,...p.devDependencies,...p.optionalDependencies};process.exit(Object.keys(d).length===0?1:0)"; then
+            npm install --no-audit --no-fund
+          else
+            echo "无第三方依赖且无锁文件，跳过依赖安装"
+          fi
+
+      # 本包没有 build/transpile：入口与 lib 都是纯 ESM，直接做语法检查当作"编译"闸门
+      - name: 语法检查
+        run: |
+          node --check index.js
+          node --check client.js
+          for file in lib/*.js; do
+            node --check "$file"
+          done
+
+      # package.json 的 test 脚本串行执行 4 个 test/*.test.mjs
+      # （test/integration 是可选的真实依赖验证，需要联网安装 DSH 包，不在 CI 里跑）
+      - name: 运行测试
+        run: npm test
+
+      # 不落盘：检查 files 白名单、README/LICENSE、包名与版本能否正常打包
+      - name: 打包校验
+        run: npm pack --dry-run

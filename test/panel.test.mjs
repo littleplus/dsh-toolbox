@@ -29,7 +29,8 @@ function fakeCtx(editor) {
   return {
     get(key) {
       if (key === 'configEditor') return editor
-      if (key === 'tools') return { schemas: () => TOOLS.map((name) => ({ name })) }
+      // DSH 0.3 的 tools 服务契约：没有 schemas()，全局视角是 getAll()（不带 scope）。
+      if (key === 'tools') return { getAll: () => TOOLS.map((name) => ({ name })) }
       return undefined
     },
   }

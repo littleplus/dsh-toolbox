@@ -1,0 +1,260 @@
+# Release：测试 → 打包 → GitHub Release → npm 发布。
+#
+# 触发方式：
+#   1) push tag `v*`（正式发版）；
+#   2) workflow_dispatch（重跑 / 补建 Release；输入的 tag 必须与 package.json 版本一致）。
+#
+# 发版操作示例：
+#   1. 改 package.json 的 version 并提交；
+#   2. git tag v0.2.1 && git push origin master && git push origin v0.2.1
+#
+# 需要的配置：
+#   - npmjs.com → 包 @littleplus/dsh-toolbox → Settings → Trusted Publisher：
+#       Organization or user: littleplus
+#       Repository:            dsh-toolbox
+#       Workflow filename:     release.yml
+#       Allowed actions:       npm publish
+#     不需要 NPM_TOKEN secret；发布时由 GitHub Actions 的 OIDC 换取短期 npm 凭证。
+#   - 可信发布要求 npm CLI >= 11.5.1、Node >= 22.14；本工作流用 Node 24 并固定 npm 11.21.3。
+#   - GitHub 仓库需为 public，且 package.json 的 repository 指向该仓库：
+#     npm provenance 要求公开源码仓与 repository 字段一致；
+#   - 本仓库主仓在自建 Gitea，GitHub 是公开镜像：tag 只有同步到 GitHub 后才会触发本工作流。
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已存在的 tag（如 v0.2.1），必须与 package.json 的 version 一致'
+        required: true
+        type: string
+      skip_published:
+        description: 'npm 上已有同版本时跳过 npm 发布（只补建/更新 GitHub Release）'
+        required: false
+        type: boolean
+        default: false
+
+# 最小权限：contents=write 建 Release；id-token=write 供 npm provenance 换 OIDC 令牌
+permissions:
+  contents: write
+  id-token: write
+
+# 同一 ref 的发布串行执行，避免同一版本被并发发布；不取消进行中的发布
+concurrency:
+  # tag push 的 github.ref 是 refs/tags/vX，手动触发时是 refs/heads/master；
+  # 用 tag 名做 group，才能让「补建 Release」与「正式 tag 发布」对同一版本串行。
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: build-and-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 显式公网 registry：开发机默认 registry 是镜像，这里绝不能落到镜像上
+      REGISTRY: https://registry.npmjs.org/
+      PACKAGE: '@littleplus/dsh-toolbox'
+    steps:
+      - name: 检出 tag 对应代码
+        uses: actions/checkout@v4
+        with:
+          # workflow_dispatch 时切到输入的 tag；tag push 时 inputs.tag 为空，退回 github.ref
+          ref: ${{ inputs.tag || github.ref }}
+          # 需要完整历史与 tag，才能校验 tag 存在、Release notes 才能算 diff
+          fetch-depth: 0
+
+      - name: 计算本次发布的 tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="$REF_NAME"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          fi
+          if [ -z "$TAG" ]; then
+            echo "::error::无法确定要发布的 tag"
+            exit 1
+          fi
+          # 先把 tag 写进 GITHUB_ENV 之前做格式校验：workflow_dispatch 的输入
+          # 未经过滤，带换行就能向后续步骤注入环境变量。
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag 名 $TAG 不符合 vX.Y.Z 格式（可带 -prerelease / +build 后缀）"
+            exit 1
+          fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "本次发布 tag：$TAG"
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          # 可信发布要求 Node >= 22.14；Node 24 自带 npm 11。
+          node-version: 24
+          # 不设置 registry-url：避免 setup-node 写入 ${NODE_AUTH_TOKEN} 占位符。
+          # OIDC 由 npm CLI 自动识别，registry 通过命令行 --registry 显式指定。
+
+      - name: 确保 npm 支持 OIDC 可信发布
+        run: |
+          # 固定版本，避免 runner 自带 npm 低于 11.5.1 时静默退回 token 认证。
+          npm install -g npm@11.21.3
+          echo "Node: $(node -v)"
+          echo "npm:  $(npm -v)"
+
+      # 与 CI 保持一致：本包零依赖但有 lockfile，npm ci 只校验锁文件
+      - name: 安装依赖
+        run: |
+          if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+            npm ci --no-audit --no-fund
+          elif node -e "const p=require('./package.json');const d={...p.dependencies,...p.devDependencies,...p.optionalDependencies};process.exit(Object.keys(d).length===0?1:0)"; then
+            npm install --no-audit --no-fund
+          else
+            echo "无第三方依赖且无锁文件，跳过依赖安装"
+          fi
+
+      # 纯 ESM、无 build 脚本：发布前同样先过一遍语法检查
+      - name: 语法检查
+        run: |
+          node --check index.js
+          node --check client.js
+          for file in lib/*.js; do
+            node --check "$file"
+          done
+
+      - name: 校验 tag 与 package.json 版本一致
+        id: verify
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          echo "package.json version = $PKG_VERSION"
+          echo "触发 tag = $TAG"
+
+          if ! git rev-parse --verify --quiet "refs/tags/$TAG^{commit}" >/dev/null; then
+            echo "::error::找不到 tag $TAG；请先创建并推送：git tag $TAG && git push origin $TAG"
+            exit 1
+          fi
+
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag 名 $TAG 不符合 vX.Y.Z 格式（可带 -prerelease / +build 后缀）"
+            exit 1
+          fi
+
+          if [ "$TAG" != "v$PKG_VERSION" ]; then
+            echo "::error::tag 与 package.json 版本不一致：tag=$TAG，version=$PKG_VERSION。期望 tag=v$PKG_VERSION（请先改 package.json 的 version，或重新打 tag）"
+            exit 1
+          fi
+
+          echo "version=$PKG_VERSION" >> "$GITHUB_OUTPUT"
+          # 预发布版本发到 next，避免把 beta/rc 顶到 latest。
+          if [[ "$PKG_VERSION" == *-* ]]; then
+            echo "dist_tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "dist_tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+          echo "✅ tag 与版本一致：$TAG"
+
+      - name: 检查 npm 上是否已存在该版本
+        id: npm_check
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+          SKIP_PUBLISHED: ${{ inputs.skip_published }}
+        run: |
+          set +e
+          output=$(npm view "$PACKAGE@$VERSION" version --registry="$REGISTRY" 2>&1)
+          status=$?
+          set -e
+
+          if [ "$status" -eq 0 ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            if [ "$SKIP_PUBLISHED" = "true" ]; then
+              echo "::warning::$PACKAGE@$VERSION 已存在于 npm，按输入跳过 npm 发布（Release 仍会创建/更新）"
+            else
+              echo "::error::$PACKAGE@$VERSION 已存在于 npm，拒绝重复发布。若只是想补建/更新 GitHub Release，请手动触发本工作流并勾选 skip_published"
+              exit 1
+            fi
+          elif grep -qE 'E404|404 Not Found' <<< "$output"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "npm 上尚无 $PACKAGE@$VERSION，继续发布"
+          else
+            echo "::error::无法确认 npm 版本状态（npm view 失败，可能是网络或认证问题）："
+            printf '%s\n' "$output"
+            exit 1
+          fi
+
+      - name: 运行测试
+        run: npm test
+
+      - name: 打包并生成 sha256
+        id: pack
+        run: |
+          mkdir -p dist
+          npm pack --pack-destination dist
+          TGZ=$(ls dist/*.tgz)
+          sha256sum "$TGZ" > "$TGZ.sha256"
+          echo "tgz=$TGZ" >> "$GITHUB_OUTPUT"
+          SHA=$(cut -d' ' -f1 "$TGZ.sha256")
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "产物清单："
+          tar -tzf "$TGZ"
+          echo
+          cat "$TGZ.sha256"
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-package-${{ steps.meta.outputs.tag }}
+          path: |
+            dist/*.tgz
+            dist/*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: 创建 / 更新 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tgz
+            dist/*.tgz.sha256
+
+      - name: 发布到 npm（OIDC 可信发布 + provenance）
+        if: steps.npm_check.outputs.exists != 'true'
+        run: |
+          # 必须带 ./ 前缀：npm 会把 "dist/x.tgz" 解析成 GitHub 的 owner/repo 简写，
+          # 进而执行 git ls-remote ssh://git@github.com/dist/x.tgz.git 并以 128 失败。
+          # 不带 NODE_AUTH_TOKEN：npm 11 在 GitHub Actions 中自动用 OIDC 换短期凭证。
+          # 显式公网 registry；scoped 包显式 --access public（package.json 里也有 publishConfig）
+          # 稳定版 latest，预发布版本 next（见 verify 步骤的 dist_tag）。
+          npm publish "./${{ steps.pack.outputs.tgz }}" \
+            --provenance \
+            --access public \
+            --tag "${{ steps.verify.outputs.dist_tag }}" \
+            --registry="$REGISTRY"
+
+      - name: 写入运行摘要
+        if: always()
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+          NPM_EXISTS: ${{ steps.npm_check.outputs.exists }}
+          TGZ: ${{ steps.pack.outputs.tgz }}
+          SHA: ${{ steps.pack.outputs.sha256 }}
+        run: |
+          {
+            echo "## Release $TAG"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| package.json version | \`$VERSION\` |"
+            echo "| npm 包 | \`$PACKAGE@$VERSION\` |"
+            echo "| npm 已存在 | \`$NPM_EXISTS\` |"
+            echo "| 产物 | \`$TGZ\` |"
+            echo "| sha256 | \`$SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
