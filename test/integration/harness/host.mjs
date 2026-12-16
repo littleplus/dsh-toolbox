@@ -21,6 +21,9 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolsService from '@deepseek-ai/dsh-tools'
@@ -45,6 +48,8 @@ const sessionProjectionsStub = {
  */
 export async function createHost({ entryPath = '../../../index.js' } = {}) {
   const rootCtx = new Context()
+  const dir = mkdtempSync(join(tmpdir(), 'toolbox-profile-'))
+  const disposeProfile = rootCtx.provide('profileContext', { dir })
 
   // Stub only the unrelated projection service; everything tool-related stays real.
   const disposeProjections = rootCtx.provide('sessionProjections', sessionProjectionsStub)
@@ -75,7 +80,7 @@ export async function createHost({ entryPath = '../../../index.js' } = {}) {
     const agent = {
       id,
       /** Session stub: only `snapshotEvents()` is read by the plugin's replay. */
-      session: { snapshotEvents: () => events },
+      session: { id, header: {}, snapshotEvents: () => events },
       ctx: undefined,
     }
     const scope = createScope(rootCtx, agent)
@@ -133,6 +138,8 @@ export async function createHost({ entryPath = '../../../index.js' } = {}) {
     await toolsFiber.dispose()
     await systemPromptFiber.dispose()
     await disposeProjections()
+    await disposeProfile()
+    rmSync(dir, { recursive: true, force: true })
   }
 
   return {

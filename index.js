@@ -22,7 +22,9 @@
 
 import { normalizeGroups } from './lib/config.js'
 import { ToolGroupController } from './lib/tool-groups.js'
-import { MANIFEST, NAMESPACE, createPanelService } from './lib/panel-service.js'
+import { NAMESPACE, createPanelService } from './lib/panel-service.js'
+import { MANIFEST, PRIVACY, canTakeOver, createPrivacyService, lockOnInput } from './lib/privacy-service.js'
+import { createPolicies } from './lib/session-policy.js'
 
 /** Loader 里的插件名，也用于诊断。 */
 export const name = 'toolbox'
@@ -36,7 +38,11 @@ export const inject = ['tools']
  */
 export async function apply(ctx, config) {
   const { groups, errors } = normalizeGroups(config)
-  const controller = new ToolGroupController(ctx, groups)
+  const policies = createPolicies(ctx)
+  const confirmed = new Set()
+  const controller = new ToolGroupController(ctx, groups, policies)
+  let mounted = false
+  const memoryReady = () => mounted && canTakeOver(ctx)
 
   // 面板服务从闭包里读当前状态；配置变更会让本插件重新 apply，闭包随之重建。
   const readState = () => ({ groups, errors, controller })
@@ -47,8 +53,19 @@ export async function apply(ctx, config) {
 
   // agent 生命周期：created 时挂载，并**等挂载完成**再返回——否则新 agent 第一次请求
   // 可能抢在限制生效前装配出完整工具列表。disposed 时清账（限制随作用域解绑）。
-  ctx.on('agent/created', (payload) => controller.applyTo(payload?.agent))
+  ctx.on('agent/created', async ({ agent, source }) => {
+    policies.attach(agent, source)
+    await controller.applyTo(agent)
+  })
+  ctx.on('agent/pre-step', lockOnInput(policies, confirmed, agent => {
+    if (policies.get(agent.session.id).disableOpenViking && !memoryReady()) {
+      throw new Error('OpenViking 接管未就绪，无法安全发送此会话的消息')
+    }
+    controller.assertProtected(agent)
+  }))
   ctx.on('agent/disposed', (payload) => {
+    confirmed.delete(payload.agent.session.id)
+    policies.detach(payload.agent.session.id)
     const id = payload?.agent?.id
     if (typeof id === 'string') controller.release(id)
   })
@@ -67,6 +84,21 @@ export async function apply(ctx, config) {
     }
     console.warn(`[toolbox] ${message}`)
   }
+
+  for (const agent of controller.listAgents()) policies.attach(agent, 'resume')
+  if (config?.openViking?.enabled === true) {
+    if (!canTakeOver(ctx)) warn('未接管 OpenViking：请先确认官方独立入口已停用')
+    else {
+      try {
+        const { mountMemory } = await import('./lib/memory.js')
+        await mountMemory(ctx, config.openViking.options ?? {}, policies)
+        mounted = true
+      } catch (error) {
+        warn(`OpenViking 接管失败：${error.message}`)
+      }
+    }
+  }
+  ctx.provide(PRIVACY, createPrivacyService(policies, memoryReady, () => controller.syncAll(), confirmed))
 
   // 面板通道：service key 即命名空间，`typertRemote` 绑定让 Gateway 能找到它。
   try {

@@ -1,6 +1,6 @@
 {
   "name": "@littleplus/dsh-toolbox",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Group globally registered tools in the profile patch: leave them alone, hide them, or expose them on demand behind one gateway tool.",
   "license": "MIT",
   "type": "module",
@@ -24,6 +24,8 @@
     "node": ">=20",
     "dsh": "^0.3.0-rc.1"
   },
+  "peerDependencies": { "@openviking/dsh-memory-plugin": "1.0.6" },
+  "peerDependenciesMeta": { "@openviking/dsh-memory-plugin": { "optional": true } },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -41,7 +43,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/core.test.mjs && node test/host-integration.test.mjs && node test/panel.test.mjs && node test/client.test.mjs"
+    "test": "node test/core.test.mjs && node test/host-integration.test.mjs && node test/panel.test.mjs && node test/client.test.mjs && node test/privacy-service.test.mjs && node test/session.test.mjs && node test/restrict.test.mjs && node test/switches.test.mjs && node test/memory.test.mjs",
+    "test:integration": "node test/integration/run.mjs && node test/integration/privacy.mjs",
+    "test:memory": "node test/memory.test.mjs"
   },
   "publishConfig": {
     "access": "public"
@@ -57,7 +61,8 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-api-gateway",
         "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-layout"
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
   }

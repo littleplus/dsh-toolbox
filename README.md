@@ -2,6 +2,44 @@
 
 按正则把**全局注册的工具**分组，并用三种状态控制它们在模型上下文里的存在方式。左侧栏提供一个面板，可以直接增删改分组——写的是 profile 的 `cordis.patch.yml`。
 
+## 新对话开关（0.2.2）
+
+新建对话时可单独或同时打开「禁用 OpenViking」和「禁用 Web Tools」两个滑块开关（滑块移到右侧表示已启用禁用）。等待保存成功再发送。首次发送后锁定，恢复会话和子智能体沿用。全新的空白会话默认都关闭；如果 DSH 复用同一个还未发送的空白会话，保留该会话已确认的选择，避免清掉用户打开的禁用项。开关不会放宽已有的分组限制。
+
+「禁用 Web Tools」只限制 `mcp__web_tools__*`，不禁用浏览器、命令行或其他联网工具。
+
+首次发送以 Host 已确认的选项为准。桌面输入框会在读取或保存期间暂停发送；若从另一个客户端或直接调用会话接口，在本次保存完成前发出首条消息，Host 无法知道尚未收到的选择。请在看到保存成功后再从其他入口发送。
+
+### 可选：接管 OpenViking
+
+仅隐藏 MCP 工具不能阻止官方插件自动上传。默认不接管，未接管时不能打开「禁用 OpenViking」。如需启用，请先结束活跃会话、备份配置，再进行以下操作：
+
+1. 在同一 profile 保留 `@openviking/dsh-memory-plugin@1.0.6` 包，但停用它的独立入口 `openviking-memory-runtime`。不要让两个入口同时运行。
+2. 给 DSH 启动进程设置 `OPENVIKING_PENDING_DIR`，指向当前 profile 专用的、新建或空的绝对路径。不要指向 `~/.openviking/pending`，也不要把旧队列复制进去；官方插件会跨会话重放同一目录中的条目。未设置专用目录时，工具箱拒绝接管。
+3. 把工具箱原配置数组移至 `groups` 下，保留原有分组和顺序。把官方入口的原配置（`endpoint`、`apiKey`、`recallMaxTokens` 等）**完整移到 `openViking.options` 下**，不要只写 `enabled: true`，也不要继续把连接信息留在已停用的官方条目里。工具箱只读取自己配置中的 `openViking.options`；省略时会回退到官方默认的本机 `127.0.0.1:1933` 且没有 API Key，表现为记忆请求失败并进入待上传队列、OpenViking MCP 工具无法加载。以下片段仅示意层级：
+
+```yaml
+- id: openviking-memory-runtime
+  disabled: true
+- id: toolbox
+  config:
+    groups: [] # 用原有分组数组替换
+    openViking:
+      enabled: true
+      options:
+        endpoint: https://openviking.example.com
+        apiKey: <原有密钥>
+        recallMaxTokens: 2000
+        scoreThreshold: 0.35
+        skipSubagentSessions: true
+```
+
+4. 重启后新建对话，检查开关可用。先用非敏感测试消息验证四种组合：普通会话首轮有记忆；仅禁用 Web Tools 时记忆照常；禁用 OpenViking 时服务端没有该会话的召回、写入或提交，且看不到对应 MCP 工具；两个都禁用时两组工具都不可用。恢复会话、启动子智能体和新建另一会话分别检查继承和重置。
+
+接管后，普通新会话的画像加载推迟到首次发送。开关不清除历史记录，不阻止其他会话同步，也不是系统级网络隔离。不要删除会话策略或在禁用会话仍可能恢复时切回官方独立入口：独立入口不认识这些设置。回滚前结束这些会话并备份策略，再恢复原配置。
+
+开发验证：`npm test` 不要求安装 OpenViking。若要用官方 1.0.6 实现对接模拟服务，使用 Node.js 22.15 或更新版本，将 `DSH_TOOLBOX_OPENVIKING_PLUGIN` 指向官方包目录，再执行 `npm run test:memory`。此测试不连接实际服务。
+
 ## 安装
 
 ```bash

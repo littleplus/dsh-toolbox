@@ -15,6 +15,11 @@
  * 这里不 import 任何宿主 Client 包（宿主明确禁止），样式只用 `--dsw-alias-*` 令牌，
  * 所以主题切换下自动跟随。Remote 描述符的**入参必须用 strict codec**：客户端的
  * `$mount` 只认 `mode: 'strict'`，`src-json` 仅对 result 有效。
+ *
+ * 新建会话页的 hero 选项额外挂到 `conversation.hero.options`，读写独立的
+ * `remote.toolboxPrivacy`。读取/保存未确认或失败期间会用 `conversation.blocks`
+ * 临时阻塞 composer（不覆盖其他插件已设置的阻塞），成功后解除，避免快速勾选后
+ * 发送时按默认允许值放行。
  */
 window.__ModuleLoader__.load({
   id: '@littleplus/dsh-toolbox',
@@ -28,6 +33,10 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'toolbox'
     /** 宿主侧 Remote 命名空间（与插件行 id、service key 相同）。 */
     const REMOTE_NS = 'toolbox'
+    /** 会话双开关的独立 Remote 命名空间（与面板命名空间分开）。 */
+    const PRIVACY_NS = 'toolboxPrivacy'
+    /** conversation.hero.options 里的列表项 id。 */
+    const HERO_OPTIONS_ID = 'toolbox-privacy'
     /** 包名，用于 wire 描述符 id 与类型符号。 */
     const PACKAGE = '@littleplus/dsh-toolbox'
 
@@ -93,6 +102,22 @@ window.__ModuleLoader__.load({
       warnings: 'Runtime notes',
       hint: 'Matches are computed against the live global tool registry; per-session visibility is applied after this page reads it.',
       priority: 'Top-down priority: a tool belongs to the first group that matches it. Later groups only get what is left — whether or not the statuses differ.',
+      privacyGroup: 'New session options',
+      disableOpenViking: 'Disable OpenViking',
+      disableWebTools: 'Disable Web Tools',
+      privacyMemoryUnavailable: 'Memory is not ready yet, so OpenViking cannot be disabled for this session.',
+      privacyLoading: 'Loading options…',
+      privacySaving: 'Saving…',
+      privacySaved: 'Saved',
+      privacyLoadFailed: 'Could not load options.',
+      privacySaveFailed: 'Could not save options.',
+      privacyRetry: 'Retry',
+      privacyLocked: 'Locked after the first message',
+      privacyChoiceNotApplied: 'The first message was already sent; options are now locked and your last change was not applied.',
+      privacyBlockLoading: 'Loading session options; sending is paused…',
+      privacyBlockSaving: 'Saving session options; sending is paused…',
+      privacyBlockLoadFailed: 'Session options could not be loaded; sending is paused until retry succeeds.',
+      privacyBlockSaveFailed: 'Session options could not be saved; sending is paused until retry succeeds.',
     }
 
     const zh = {
@@ -153,6 +178,22 @@ window.__ModuleLoader__.load({
       warnings: '运行时提示',
       hint: '命中结果按全局工具注册表实时计算；按会话生效的可见性在读取快照之后才施加。',
       priority: '从上到下优先：一个工具只归属第一个匹配它的分组，后面的分组只能捡剩下的——不管两者状态是否相同。',
+      privacyGroup: '新会话选项',
+      disableOpenViking: '禁用 OpenViking',
+      disableWebTools: '禁用 Web Tools',
+      privacyMemoryUnavailable: '记忆服务尚未就绪，此会话暂不能禁用 OpenViking。',
+      privacyLoading: '正在读取选项…',
+      privacySaving: '保存中…',
+      privacySaved: '已保存',
+      privacyLoadFailed: '选项读取失败。',
+      privacySaveFailed: '选项保存失败。',
+      privacyRetry: '重试',
+      privacyLocked: '首次发送后已锁定',
+      privacyChoiceNotApplied: '首条消息已发送，选项已锁定，刚才的更改未生效。',
+      privacyBlockLoading: '正在读取会话选项，暂时无法发送…',
+      privacyBlockSaving: '正在保存会话选项，暂时无法发送…',
+      privacyBlockLoadFailed: '会话选项读取失败，重试成功前暂时无法发送。',
+      privacyBlockSaveFailed: '会话选项保存失败，重试成功前暂时无法发送。',
     }
 
     // ── Remote 贡献 ─────────────────────────────────────────────────────────
@@ -178,6 +219,24 @@ window.__ModuleLoader__.load({
         }
         return value
       })
+    const privacyGetPayload = strict(`${PACKAGE}#PrivacyGet`, (value) => {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PrivacyGet 需要一个对象 { sessionId }')
+      if (typeof value.sessionId !== 'string' || value.sessionId.trim() === '') throw new TypeError('PrivacyGet.sessionId 必须是非空字符串')
+      return { sessionId: value.sessionId }
+    })
+    const privacySetPayload = strict(`${PACKAGE}#PrivacySet`, (value) => {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PrivacySet 需要一个对象 { sessionId, disableOpenViking, disableWebTools }')
+      if (typeof value.sessionId !== 'string' || value.sessionId.trim() === '') throw new TypeError('PrivacySet.sessionId 必须是非空字符串')
+      if (typeof value.disableOpenViking !== 'boolean' || typeof value.disableWebTools !== 'boolean') {
+        throw new TypeError('PrivacySet 的两个开关必须都是布尔值')
+      }
+      return { sessionId: value.sessionId, disableOpenViking: value.disableOpenViking, disableWebTools: value.disableWebTools }
+    })
+    const privacyConfirmPayload = strict(`${PACKAGE}#PrivacyConfirm`, (value) => {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PrivacyConfirm 需要一个对象 { sessionId }')
+      if (typeof value.sessionId !== 'string' || value.sessionId.trim() === '') throw new TypeError('PrivacyConfirm.sessionId 必须是非空字符串')
+      return { sessionId: value.sessionId }
+    })
 
     const CONTRIBUTION = {
       package: PACKAGE,
@@ -243,6 +302,33 @@ window.__ModuleLoader__.load({
               codec: objectPayload('PreviewPayload', ['tools_regex', 'id', 'previousId']),
             },
           ],
+          result: srcJson(),
+        },
+        {
+          id: `${PACKAGE}#${PRIVACY_NS}/get`,
+          service: PRIVACY_NS,
+          namespace: PRIVACY_NS,
+          method: 'get',
+          invocation: { kind: 'direct' },
+          parameters: [{ name: 'payload', wire: 'payload', source: 'json', codec: privacyGetPayload }],
+          result: srcJson(),
+        },
+        {
+          id: `${PACKAGE}#${PRIVACY_NS}/set`,
+          service: PRIVACY_NS,
+          namespace: PRIVACY_NS,
+          method: 'set',
+          invocation: { kind: 'direct' },
+          parameters: [{ name: 'payload', wire: 'payload', source: 'json', codec: privacySetPayload }],
+          result: srcJson(),
+        },
+        {
+          id: `${PACKAGE}#${PRIVACY_NS}/confirm`,
+          service: PRIVACY_NS,
+          namespace: PRIVACY_NS,
+          method: 'confirm',
+          invocation: { kind: 'direct' },
+          parameters: [{ name: 'payload', wire: 'payload', source: 'json', codec: privacyConfirmPayload }],
           result: srcJson(),
         },
       ],
@@ -330,6 +416,30 @@ window.__ModuleLoader__.load({
 .TB_error { color:var(--dsw-alias-state-error-primary); font-size:12px; }
 .TB_hint { margin:18px 0 0; color:var(--dsw-alias-label-secondary); font-size:11.5px; }
 .TB_loading { color:var(--dsw-alias-label-secondary); font-size:12.5px; padding:20px 0; }
+/* 新对话的双开关：标签 + 滑动轨道；外层浅色分组让它们看起来是一组设置，而不是两个并列按钮。 */
+.TB_privacy { display:inline-flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:4px 8px; margin-left:auto; min-width:0; font-size:12px; line-height:18px; color:var(--dsw-alias-label-secondary); }
+/* 控件永远靠右：状态文字出现或消失时只在其左侧伸缩，避免点击后整个开关组横向跳动。 */
+.TB_privacyControls { order:2; display:inline-flex; align-items:center; gap:2px; padding:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:var(--dsw-alias-bg-layer-1); }
+.TB_privacy > :not(.TB_privacyControls) { order:1; }
+.TB_privacyOpt { appearance:none; -webkit-appearance:none; display:inline-flex; align-items:center; gap:8px; margin:0; padding:3px 6px 3px 8px; border:0; border-radius:9px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; font-weight:500; line-height:18px; white-space:nowrap; cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent; transition:background-color .15s ease; }
+.TB_privacyOpt:hover:not(:disabled) { background:var(--dsw-alias-bg-layer-2); }
+.TB_privacyOpt:focus-visible { outline:2px solid var(--dsw-alias-brand-primary); outline-offset:0; }
+.TB_privacyOpt:disabled { opacity:.5; cursor:not-allowed; }
+.TB_privacyTrack { position:relative; display:inline-flex; align-items:center; flex:none; box-sizing:border-box; width:34px; height:20px; padding:2px; border-radius:999px; background:var(--dsw-alias-border-l2); transition:background-color .18s ease, opacity .18s ease; }
+.TB_privacyThumb { display:block; width:16px; height:16px; flex:none; border-radius:50%; background:#fff; box-shadow:0 1px 2px rgba(15,23,42,.24), 0 0 0 .5px rgba(15,23,42,.06); transition:transform .18s cubic-bezier(.2,.8,.2,1); }
+.TB_privacyOpt[data-checked="true"] .TB_privacyTrack { background:var(--dsw-alias-brand-primary); }
+.TB_privacyOpt[data-checked="true"] .TB_privacyThumb { transform:translateX(14px); }
+/* 保存期间滑块仍停在 Host 已确认的一侧；用呼吸效果表示请求在途，避免把未确认值画成已生效。 */
+.TB_privacyOpt[data-pending="true"] .TB_privacyTrack { animation:TB_privacyPulse 1.1s ease-in-out infinite; }
+@keyframes TB_privacyPulse { 0%,100% { opacity:1; } 50% { opacity:.5; } }
+@media (prefers-reduced-motion: reduce) { .TB_privacyOpt,.TB_privacyTrack,.TB_privacyThumb { transition:none; } .TB_privacyOpt[data-pending="true"] .TB_privacyTrack { animation:none; opacity:.6; } }
+.TB_privacyHint { color:var(--dsw-alias-label-secondary); font-size:11px; }
+.TB_privacyStatus { color:var(--dsw-alias-label-secondary); font-size:11px; }
+.TB_privacyStatus[data-tone="error"] { color:var(--dsw-alias-state-error-primary); }
+.TB_privacyStatus[data-tone="ok"] { color:var(--dsw-alias-state-success-primary); }
+.TB_privacyStatus[data-tone="saving"] { color:var(--dsw-alias-state-warn-primary); }
+.TB_privacyRetry { appearance:none; border:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border-radius:6px; padding:1px 7px; font-size:11px; cursor:pointer; }
+.TB_privacyRetry:hover { border-color:var(--dsw-alias-border-l2); }
 `
 
     // ── 图标 ────────────────────────────────────────────────────────────────
@@ -983,6 +1093,487 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ── 会话双开关（新建页 hero 选项） ──────────────────────────────────────
+    /** 校验 Host 返回的快照；字段不全或类型不对一律视为读取失败，不采用默认值。 */
+    function normalizePrivacySnapshot(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new TypeError('privacy snapshot 必须是一个对象')
+      }
+      const { disableOpenViking, disableWebTools, locked, memoryReady } = value
+      if (
+        typeof disableOpenViking !== 'boolean'
+        || typeof disableWebTools !== 'boolean'
+        || typeof locked !== 'boolean'
+        || typeof memoryReady !== 'boolean'
+      ) {
+        throw new TypeError('privacy snapshot 字段不完整')
+      }
+      return { disableOpenViking, disableWebTools, locked, memoryReady }
+    }
+
+    const PRIVACY_FLAGS = Object.freeze({ disableOpenViking: false, disableWebTools: false })
+    const flagsOf = (snapshot) => ({ disableOpenViking: snapshot.disableOpenViking, disableWebTools: snapshot.disableWebTools })
+    const sameFlags = (left, right) => left.disableOpenViking === right.disableOpenViking && left.disableWebTools === right.disableWebTools
+
+    function initialPrivacyUi(sessionId) {
+      return {
+        sessionId,
+        phase: 'loading',
+        confirmed: null,
+        desired: { ...PRIVACY_FLAGS },
+        saving: false,
+        loadError: null,
+        saveError: null,
+        savedNotice: false,
+        notApplied: false,
+      }
+    }
+
+    function createPrivacyRuntime() {
+      return {
+        epoch: 0,
+        sessionId: undefined,
+        loaded: false,
+        confirmed: null,
+        desired: { ...PRIVACY_FLAGS },
+        saving: false,
+        loadError: null,
+        saveError: null,
+        savedNotice: false,
+        notApplied: false,
+        block: {
+          sessionId: undefined,
+          desiredReason: null,
+          ownedReason: null,
+          registry: null,
+          store: null,
+          unsubscribe: null,
+          syncing: false,
+        },
+      }
+    }
+
+    function privacyUiOf(runtime) {
+      return {
+        sessionId: runtime.sessionId,
+        phase: runtime.loaded ? 'ready' : runtime.loadError !== null ? 'load-error' : 'loading',
+        confirmed: runtime.confirmed,
+        desired: { ...runtime.desired },
+        saving: runtime.saving,
+        loadError: runtime.loadError,
+        saveError: runtime.saveError,
+        savedNotice: runtime.savedNotice,
+        notApplied: runtime.notApplied,
+      }
+    }
+
+    /**
+     * 新建页的两个开关。状态只有 Host 确认后才更新为"已生效"；在途写入串行排队，
+     * 最新意图最后落地。读取/保存/失败期间通过 conversation.blocks 暂停发送，
+     * 但绝不覆盖或清除其他插件持有的阻塞原因。
+     */
+    function createHeroOptions(deps) {
+      const { t, ctx, privacy } = deps
+      return function HeroOptions(props) {
+        const sessionId = typeof props?.sessionId === 'string' && props.sessionId !== '' ? props.sessionId : undefined
+        const rt = React.useRef(null)
+        if (rt.current === null) rt.current = createPrivacyRuntime()
+        const [ui, setUi] = React.useState(() => initialPrivacyUi(sessionId))
+        const runtime = rt.current
+        const commit = () => setUi(privacyUiOf(runtime))
+
+        /** 把当前阻塞需求同步到宿主 registry；只有自己写下的原因才会被自己清掉。 */
+        const syncBlock = () => {
+          const block = runtime.block
+          if (block.syncing) return
+          block.syncing = true
+          try {
+            const registry = block.registry
+            if (registry === null || typeof registry.set !== 'function') return
+            const store = block.store
+            const current = store !== null && typeof store.getSnapshot === 'function' ? store.getSnapshot() : undefined
+            if (block.desiredReason === null) {
+              if (block.ownedReason !== null && current !== null && current !== undefined && current.reason === block.ownedReason) {
+                registry.set(block.sessionId, undefined)
+              }
+              block.ownedReason = null
+              return
+            }
+            const mine = current !== null && current !== undefined && block.ownedReason !== null && current.reason === block.ownedReason
+            if (current === undefined || current === null || mine) {
+              registry.set(block.sessionId, { reason: block.desiredReason })
+              block.ownedReason = block.desiredReason
+            } else {
+              // 其他插件已经持有阻塞：发送本就被挡住，不抢它的文案。
+              block.ownedReason = null
+            }
+          } finally {
+            block.syncing = false
+          }
+        }
+
+        const attachBlock = (sid) => {
+          const block = runtime.block
+          if (block.unsubscribe !== null) {
+            block.unsubscribe()
+            block.unsubscribe = null
+          }
+          block.sessionId = sid
+          block.desiredReason = null
+          block.ownedReason = null
+          block.registry = null
+          block.store = null
+          let conversation
+          try {
+            conversation = ctx.get('conversation')
+          } catch {
+            conversation = undefined
+          }
+          if (conversation === null || conversation === undefined || conversation.blocks === null || conversation.blocks === undefined) {
+            try {
+              const sessions = ctx.get('sessions')
+              const scope = typeof sessions?.scope === 'function' ? sessions.scope(sid) : undefined
+              conversation = typeof scope?.get === 'function' ? scope.get('conversation') : undefined
+            } catch {
+              conversation = undefined
+            }
+          }
+          const registry = conversation?.blocks
+          if (registry !== null && registry !== undefined && typeof registry.set === 'function') {
+            block.registry = registry
+            if (typeof registry.storeFor === 'function') {
+              const store = registry.storeFor(sid)
+              block.store = store ?? null
+              if (store !== null && store !== undefined && typeof store.subscribe === 'function') {
+                // 对方释放阻塞时，若我们仍在读取/保存/失败态，立即补上自己的阻塞。
+                block.unsubscribe = store.subscribe(() => {
+                  const current = runtime.block
+                  if (current.syncing || current.desiredReason === null) return
+                  const snapshot = typeof current.store?.getSnapshot === 'function' ? current.store.getSnapshot() : undefined
+                  if (snapshot !== undefined && snapshot !== null) return
+                  syncBlock()
+                })
+              }
+            }
+          }
+        }
+
+        const setBlockReason = (reason) => {
+          runtime.block.desiredReason = reason
+          syncBlock()
+        }
+
+        const detachBlock = (sid) => {
+          const block = runtime.block
+          if (block.sessionId !== sid) return
+          block.desiredReason = null
+          syncBlock()
+          if (block.unsubscribe !== null) {
+            block.unsubscribe()
+            block.unsubscribe = null
+          }
+          block.store = null
+          block.registry = null
+          block.ownedReason = null
+          block.sessionId = undefined
+        }
+
+        const beginLoad = async (epoch, sid) => {
+          setBlockReason(t('privacyBlockLoading'))
+          try {
+            let snapshot = await privacy.get({ sessionId: sid })
+            if (runtime.epoch !== epoch) return
+            // Host 门禁：未锁定的空白会话（包括默认 false/false）在首次 pre-step 前
+            // 必须显式 set 或 confirm 过策略。这里只对当前权威策略做原样确认，
+            // 不带本地开关值，因此不会覆盖另一个标签页刚写入的更改；确认返回的
+            // 权威快照（可能已被另一标签页修改或锁定）才是界面采用的最终值。
+            if (snapshot.locked !== true) {
+              snapshot = await privacy.confirm({ sessionId: sid })
+              if (runtime.epoch !== epoch) return
+            }
+            runtime.loaded = true
+            runtime.loadError = null
+            runtime.confirmed = snapshot
+            runtime.desired = flagsOf(snapshot)
+            runtime.saving = false
+            runtime.saveError = null
+            runtime.savedNotice = false
+            runtime.notApplied = false
+            if (runtime.block.desiredReason !== null) setBlockReason(null)
+            commit()
+          } catch (cause) {
+            if (runtime.epoch !== epoch) return
+            runtime.loaded = false
+            runtime.loadError = String(cause?.message ?? cause ?? 'unknown error')
+            runtime.confirmed = null
+            runtime.desired = { ...PRIVACY_FLAGS }
+            runtime.saving = false
+            runtime.saveError = null
+            runtime.savedNotice = false
+            runtime.notApplied = false
+            setBlockReason(t('privacyBlockLoadFailed'))
+            commit()
+          }
+        }
+
+        const sendLatest = async (epoch) => {
+          if (runtime.epoch !== epoch) return
+          if (!runtime.loaded || runtime.confirmed === null || runtime.confirmed.locked) return
+          runtime.saving = true
+          runtime.saveError = null
+          runtime.savedNotice = false
+          runtime.notApplied = false
+          setBlockReason(t('privacyBlockSaving'))
+          commit()
+          const payload = {
+            sessionId: runtime.sessionId,
+            disableOpenViking: runtime.desired.disableOpenViking,
+            disableWebTools: runtime.desired.disableWebTools,
+          }
+          const sent = { disableOpenViking: payload.disableOpenViking, disableWebTools: payload.disableWebTools }
+          let snapshot
+          try {
+            snapshot = await privacy.set(payload)
+          } catch (cause) {
+            if (runtime.epoch !== epoch) return
+            // set 可能恰好撞上并发首发：Host 已锁定并在 set 之前拒绝了修改。
+            // 先复查真实快照；只有确认已锁定才收敛为锁定并解除阻塞，
+            // 同时明确提示刚才的选择没有生效。未锁定或复查失败都保持真正的
+            // 保存失败状态与阻塞，不能把失败当成成功或锁定放行。
+            const failure = String(cause?.message ?? cause ?? 'unknown error')
+            let actual = null
+            try {
+              actual = await privacy.get({ sessionId: runtime.sessionId })
+            } catch {
+              actual = null
+            }
+            if (runtime.epoch !== epoch) return
+            if (actual !== null && actual.locked === true) {
+              runtime.confirmed = actual
+              runtime.desired = flagsOf(actual)
+              runtime.saving = false
+              runtime.saveError = null
+              runtime.savedNotice = false
+              runtime.notApplied = true
+              setBlockReason(null)
+              commit()
+              return
+            }
+            runtime.saving = false
+            runtime.saveError = failure
+            runtime.savedNotice = false
+            runtime.notApplied = false
+            setBlockReason(t('privacyBlockSaveFailed'))
+            commit()
+            return
+          }
+          if (runtime.epoch !== epoch) return
+          runtime.confirmed = snapshot
+          if (snapshot.memoryReady === false) {
+            runtime.desired = { ...runtime.desired, disableOpenViking: snapshot.disableOpenViking }
+          }
+          const serverApplied = sameFlags(snapshot, sent)
+          // 在途期间用户又改了勾选：按最新 desired 继续串行写，直到确认值追上意图。
+          if (!snapshot.locked && serverApplied && !sameFlags(runtime.desired, flagsOf(snapshot))) {
+            void sendLatest(epoch)
+            return
+          }
+          if (!serverApplied || snapshot.locked) runtime.desired = flagsOf(snapshot)
+          runtime.saving = false
+          runtime.saveError = null
+          runtime.savedNotice = true
+          runtime.notApplied = false
+          setBlockReason(null)
+          commit()
+        }
+
+        const toggle = (field) => {
+          if (runtime.sessionId !== sessionId) return
+          if (!runtime.loaded || runtime.confirmed === null || runtime.confirmed.locked) return
+          if (field === 'disableOpenViking' && runtime.confirmed.memoryReady === false) return
+          if (field !== 'disableOpenViking' && field !== 'disableWebTools') return
+          const epoch = runtime.epoch
+          runtime.desired = { ...runtime.desired, [field]: !runtime.desired[field] }
+          runtime.saveError = null
+          runtime.savedNotice = false
+          runtime.notApplied = false
+          if (runtime.saving) {
+            // 已有 set 在途：只更新意图，由完成回调决定是否补写，绝不并发。
+            commit()
+            return
+          }
+          void sendLatest(epoch)
+        }
+
+        const retryLoad = () => {
+          if (runtime.sessionId !== sessionId) return
+          const epoch = runtime.epoch + 1
+          runtime.epoch = epoch
+          runtime.loaded = false
+          runtime.loadError = null
+          runtime.confirmed = null
+          runtime.desired = { ...PRIVACY_FLAGS }
+          runtime.saving = false
+          runtime.saveError = null
+          runtime.savedNotice = false
+          runtime.notApplied = false
+          commit()
+          void beginLoad(epoch, sessionId)
+        }
+
+        const retrySave = () => {
+          if (runtime.sessionId !== sessionId) return
+          if (!runtime.loaded || runtime.confirmed === null || runtime.confirmed.locked || runtime.saving) return
+          runtime.saveError = null
+          void sendLatest(runtime.epoch)
+        }
+
+        React.useEffect(() => {
+          const r = rt.current
+          const epoch = r.epoch + 1
+          r.epoch = epoch
+          r.sessionId = sessionId
+          r.loaded = false
+          r.confirmed = null
+          r.desired = { ...PRIVACY_FLAGS }
+          r.saving = false
+          r.loadError = null
+          r.saveError = null
+          r.savedNotice = false
+          r.notApplied = false
+          setUi(initialPrivacyUi(sessionId))
+          if (sessionId === undefined) return undefined
+          attachBlock(sessionId)
+          void beginLoad(epoch, sessionId)
+          return () => {
+            if (r.epoch === epoch) r.epoch += 1
+            detachBlock(sessionId)
+          }
+        }, [sessionId])
+
+        if (sessionId === undefined) return null
+        const display = ui.sessionId === sessionId ? ui : initialPrivacyUi(sessionId)
+        const confirmed = display.confirmed
+        const loaded = display.phase === 'ready' && confirmed !== null
+        const locked = loaded && confirmed.locked === true
+        const confirmedFlags = loaded ? flagsOf(confirmed) : PRIVACY_FLAGS
+        const desired = display.desired ?? confirmedFlags
+        const pendingOpen = loaded && desired.disableOpenViking !== confirmedFlags.disableOpenViking
+        const pendingWeb = loaded && desired.disableWebTools !== confirmedFlags.disableWebTools
+        const memoryUnavailable = loaded && confirmed.memoryReady === false
+        const saving = display.saving === true
+        const saveError = display.saveError
+        const loadError = display.loadError
+
+        let viewState = 'ready'
+        if (display.phase === 'loading') viewState = 'loading'
+        else if (display.phase === 'load-error') viewState = 'load-error'
+        else if (saving) viewState = 'saving'
+        else if (saveError !== null && saveError !== undefined) viewState = 'save-error'
+        else if (locked) viewState = 'locked'
+        else if (display.savedNotice === true) viewState = 'saved'
+
+        let statusText = null
+        let statusTone = 'muted'
+        let retry = null
+        if (viewState === 'loading') {
+          statusText = t('privacyLoading')
+        } else if (viewState === 'load-error') {
+          statusText = `${t('privacyLoadFailed')} ${loadError ?? ''}`.trim()
+          statusTone = 'error'
+          retry = retryLoad
+        } else if (viewState === 'saving') {
+          const pendingNames = []
+          if (pendingOpen) pendingNames.push(t('disableOpenViking'))
+          if (pendingWeb) pendingNames.push(t('disableWebTools'))
+          statusText = pendingNames.length > 0 ? `${t('privacySaving')} · ${pendingNames.join(' / ')}` : t('privacySaving')
+          statusTone = 'saving'
+        } else if (viewState === 'save-error') {
+          statusText = `${t('privacySaveFailed')} ${saveError ?? ''}`.trim()
+          statusTone = 'error'
+          retry = retrySave
+        } else if (viewState === 'locked') {
+          statusText = display.notApplied === true ? t('privacyChoiceNotApplied') : t('privacyLocked')
+          statusTone = display.notApplied === true ? 'error' : 'muted'
+        } else if (viewState === 'saved') {
+          statusText = t('privacySaved')
+          statusTone = 'ok'
+        }
+
+        const openDisabled = !loaded || locked || memoryUnavailable
+        const webDisabled = !loaded || locked
+        const switchButton = (field, label, checked, pending, disabled, title) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'switch',
+              className: 'TB_privacyOpt',
+              'data-field': field,
+              'data-checked': checked ? 'true' : 'false',
+              'data-pending': pending ? 'true' : 'false',
+              'aria-checked': checked,
+              'aria-busy': saving && pending ? 'true' : 'false',
+              disabled,
+              title,
+              onClick: () => toggle(field),
+            },
+            h('span', { className: 'TB_privacyLabel' }, label),
+            h('span', { className: 'TB_privacyTrack', 'aria-hidden': true }, h('span', { className: 'TB_privacyThumb' })),
+          )
+
+        return h(
+          'div',
+          {
+            className: 'TB_privacy',
+            role: 'group',
+            'aria-label': t('privacyGroup'),
+            'data-privacy-state': viewState,
+            'data-not-applied': display.notApplied === true ? 'true' : 'false',
+          },
+          // 面板组件只在打开工具箱页面时挂载；新对话页单独渲染时也必须自带样式。
+          h('style', {}, CSS),
+          h(
+            'div',
+            { className: 'TB_privacyControls' },
+            switchButton(
+              'disableOpenViking',
+              t('disableOpenViking'),
+              confirmedFlags.disableOpenViking,
+              pendingOpen,
+              openDisabled,
+              memoryUnavailable ? t('privacyMemoryUnavailable') : locked ? t('privacyLocked') : undefined,
+            ),
+            switchButton(
+              'disableWebTools',
+              t('disableWebTools'),
+              confirmedFlags.disableWebTools,
+              pendingWeb,
+              webDisabled,
+              locked ? t('privacyLocked') : undefined,
+            ),
+          ),
+          memoryUnavailable
+            ? h('span', { className: 'TB_privacyHint', role: 'note', 'data-role': 'memory-unavailable' }, t('privacyMemoryUnavailable'))
+            : null,
+          statusText === null
+            ? null
+            : h(
+                'span',
+                { className: 'TB_privacyStatus', role: 'status', 'data-status': viewState, 'data-tone': statusTone },
+                statusText,
+              ),
+          retry === null
+            ? null
+            : h(
+                'button',
+                { type: 'button', className: 'TB_privacyRetry', 'data-action': 'retry', onClick: retry },
+                t('privacyRetry'),
+              ),
+        )
+      }
+    }
+
     // ── 插件体 ──────────────────────────────────────────────────────────────
     return {
       inject: ['slots', 'locale', 'remote', 'layout'],
@@ -990,6 +1581,10 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'toolbox: dictionaries')
         const t = ctx.locale.bind(NS)
         const mount = ctx.remote.$mount(CONTRIBUTION)
+        let privacyMounted = mount === undefined || mount === null
+        if (mount !== undefined && mount !== null && typeof mount.then === 'function') {
+          mount.then(() => { privacyMounted = true }, () => {})
+        }
 
         /** 统一的 Remote 调用：异常与 { ok:false } 都收敛成 throw。 */
         const call = async (method, ...args) => {
@@ -1006,6 +1601,38 @@ window.__ModuleLoader__.load({
           }
           return result.value
         }
+
+        /**
+         * 独立的 toolboxPrivacy Remote。真实网关返回 `{ ok, value }`；
+         * 同时兼容直接返回业务快照的替身（对象上没有布尔 ok 字段时）。
+         */
+        const callPrivacy = async (method, payload) => {
+          if (!privacyMounted) await mount
+          const remote = ctx.get(`remote.${PRIVACY_NS}`)
+          if (remote === null || typeof remote !== 'object' || typeof remote[method] !== 'function') {
+            throw new Error(`remote.${PRIVACY_NS}.${method} is unavailable`)
+          }
+          const result = await remote[method](payload)
+          if (result === null || typeof result !== 'object') throw new Error(`${method}: malformed remote result`)
+          if (typeof result.ok === 'boolean') {
+            if (!result.ok) {
+              const detail = result.error ?? {}
+              throw new Error(`${method}: ${detail.code ?? 'unknown'} ${detail.message ?? ''}`.trim())
+            }
+            return normalizePrivacySnapshot(result.value)
+          }
+          return normalizePrivacySnapshot(result)
+        }
+
+        const HeroOptions = createHeroOptions({
+          t,
+          ctx,
+          privacy: {
+            get: (payload) => callPrivacy('get', payload),
+            set: (payload) => callPrivacy('set', payload),
+            confirm: (payload) => callPrivacy('confirm', payload),
+          },
+        })
 
         const goConversation = () => {
           const layout = ctx.get('layout')
@@ -1038,6 +1665,18 @@ window.__ModuleLoader__.load({
               inject: () => ({ t, call, goConversation }),
             },
             PanelPage,
+          ),
+        )
+
+        // 新建会话页 hero 行尾的两个选项；只在有 Session 的空白页渲染。
+        ctx.slots.inject('conversation.hero.options', () =>
+          ctx.slots.register(
+            {
+              name: 'conversation.hero.options',
+              id: HERO_OPTIONS_ID,
+              order: 10,
+            },
+            HeroOptions,
           ),
         )
       },

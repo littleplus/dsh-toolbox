@@ -10,7 +10,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { MANIFEST } from '../lib/panel-service.js'
+// Host 侧同一包只注册一次 Typert 描述符：privacy-service 的 MANIFEST 已合并面板与会话双开关。
+import { MANIFEST } from '../lib/privacy-service.js'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
@@ -106,13 +107,16 @@ const ctx = {
 }
 exported.apply(ctx)
 
-assert.equal(registered.length, 2)
+assert.equal(registered.length, 3)
 const sidebar = registered.find((row) => row.options.name === 'sidebar.panellist')
 const main = registered.find((row) => row.options.name === 'main')
+const heroOptions = registered.find((row) => row.options.name === 'conversation.hero.options')
 assert.ok(sidebar, '没有注册 sidebar.panellist')
 assert.ok(main, '没有注册 main')
+assert.ok(heroOptions, '没有注册 conversation.hero.options')
 assert.equal(typeof sidebar.component, 'function')
 assert.equal(typeof main.component, 'function')
+assert.equal(typeof heroOptions.component, 'function')
 assert.equal(typeof sidebar.options.label, 'function')
 // 侧栏行 id 与主区 key 必须相同，否则点图标切不到页面。
 assert.equal(sidebar.options.id, main.options.key)
@@ -145,7 +149,8 @@ assert.equal(contribution.package, '@littleplus/dsh-toolbox')
   for (const descriptor of contribution.descriptors) {
     assert.ok(!ids.has(descriptor.id), `描述符 id 重复：${descriptor.id}`)
     ids.add(descriptor.id)
-    assert.equal(descriptor.namespace, 'toolbox')
+    assert.ok(['toolbox', 'toolboxPrivacy'].includes(descriptor.namespace), `未知命名空间：${descriptor.namespace}`)
+    assert.equal(descriptor.service, descriptor.namespace)
     for (const parameter of descriptor.parameters) {
       assert.equal(parameter.codec.mode, 'strict', `${descriptor.id} 的入参 ${parameter.wire} 不是 strict codec`)
       assert.equal(typeof parameter.codec.create, 'function')
@@ -184,4 +189,4 @@ function shapeOf(descriptors) {
   }
 }
 
-console.log('client.js + lib/panel-service.js: all assertions passed')
+console.log('client.js + lib/privacy-service.js: all assertions passed')
