@@ -50,7 +50,7 @@ dsh plugin --profile desktop add @littleplus/dsh-toolbox
 
 ## 版本要求
 
-0.2.1 起要求 DSH `^0.3.0-rc.1`（`package.json` 的 `engines.dsh`）。原因：DSH 0.2.3-alpha.2 把工具执行器改成了"根工具注册表"（`@deepseek-ai/dsh-tool-registry-native`），`ctx.tools.schemas()` 被移除，全局工具名改由 `ctx.tools.getAll()`（不带 scope）读取。0.2.0 只在 DSH ≤ 0.2.2 上可用；0.3.x 请装 0.2.1 及以上。
+0.2.1–0.2.2 要求 DSH `^0.3.0-rc.1`；0.2.3 起支持 DSH `^0.3.0-rc.1 || ^0.4.0-rc.1`（`package.json` 的 `engines.dsh`）。原因：DSH 0.2.3-alpha.2 把工具执行器改成了"根工具注册表"（`@deepseek-ai/dsh-tool-registry-native`），`ctx.tools.schemas()` 被移除，全局工具名改由 `ctx.tools.getAll()`（不带 scope）读取。0.2.0 只在 DSH ≤ 0.2.2 上可用；0.3.x、0.4.x 请装 0.2.1 及以上，其中 0.4.x 需要 0.2.3 及以上。0.2.3 的客户端优先读取 DSH 0.4 的 `remote:<namespace>`，并保留 0.3 的点号键回退。
 
 ## 已知限制：只管「全局注册」的工具
 

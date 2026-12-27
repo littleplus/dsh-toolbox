@@ -6,7 +6,7 @@
  * 2. 在中央主区注册同名 key 的整页（`main`）——分组列表 + 增删改 + 正则实时预览；
  * 3. 所有写入都交给宿主的 configEditor，本文件从不直接碰 YAML。
  *
- * 数据全部走本包自己的 Remote 命名空间（`remote.toolbox`）：
+ * 数据全部走本包自己的 Remote 命名空间（DSH 0.4 的 `remote:toolbox`）：
  * - `state()`       读快照；
  * - `saveGroup()`   新增/改写一组（previousId 用于改 id）；
  * - `deleteGroup()` 删一组；
@@ -17,7 +17,7 @@
  * `$mount` 只认 `mode: 'strict'`，`src-json` 仅对 result 有效。
  *
  * 新建会话页的 hero 选项额外挂到 `conversation.hero.options`，读写独立的
- * `remote.toolboxPrivacy`。读取/保存未确认或失败期间会用 `conversation.blocks`
+ * `remote:toolboxPrivacy`。读取/保存未确认或失败期间会用 `conversation.blocks`
  * 临时阻塞 composer（不覆盖其他插件已设置的阻塞），成功后解除，避免快速勾选后
  * 发送时按默认允许值放行。
  */
@@ -39,6 +39,22 @@ window.__ModuleLoader__.load({
     const HERO_OPTIONS_ID = 'toolbox-privacy'
     /** 包名，用于 wire 描述符 id 与类型符号。 */
     const PACKAGE = '@littleplus/dsh-toolbox'
+
+    /**
+     * 读取 Remote 命名空间。DSH 0.4 起关联服务键为 `remote:<namespace>`；
+     * 优先用新键，让移除点号兼容的版本仍可用；旧键回退保留 DSH 0.3 支持。
+     */
+    function remoteService(ctx, namespace) {
+      for (const key of [`remote:${namespace}`, `remote.${namespace}`]) {
+        try {
+          const remote = ctx.get(key)
+          if (remote !== null && typeof remote === 'object') return remote
+        } catch {
+          // 当前运行时可能没有这个关联键，继续尝试下一写法。
+        }
+      }
+      return undefined
+    }
 
     const STATUSES = ['open', 'close', 'request']
     const STATUS_LABEL = { open: 'statusOpen', close: 'statusClose', request: 'statusRequest' }
@@ -1589,9 +1605,9 @@ window.__ModuleLoader__.load({
         /** 统一的 Remote 调用：异常与 { ok:false } 都收敛成 throw。 */
         const call = async (method, ...args) => {
           await mount
-          const remote = ctx.get(`remote.${REMOTE_NS}`)
+          const remote = remoteService(ctx, REMOTE_NS)
           if (remote === null || typeof remote !== 'object' || typeof remote[method] !== 'function') {
-            throw new Error(`remote.${REMOTE_NS}.${method} is unavailable`)
+            throw new Error(`remote:${REMOTE_NS}.${method} is unavailable`)
           }
           const result = await remote[method](...args)
           if (result === null || typeof result !== 'object') throw new Error(`${method}: malformed remote result`)
@@ -1608,9 +1624,9 @@ window.__ModuleLoader__.load({
          */
         const callPrivacy = async (method, payload) => {
           if (!privacyMounted) await mount
-          const remote = ctx.get(`remote.${PRIVACY_NS}`)
+          const remote = remoteService(ctx, PRIVACY_NS)
           if (remote === null || typeof remote !== 'object' || typeof remote[method] !== 'function') {
-            throw new Error(`remote.${PRIVACY_NS}.${method} is unavailable`)
+            throw new Error(`remote:${PRIVACY_NS}.${method} is unavailable`)
           }
           const result = await remote[method](payload)
           if (result === null || typeof result !== 'object') throw new Error(`${method}: malformed remote result`)

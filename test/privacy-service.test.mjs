@@ -45,6 +45,11 @@ const synthetic = lockOnInput({ lock() { syntheticLocked = true } })
 const wake = { kind: 'enter', messages: [{ role: 'user', source: { kind: 'time-context' } }] }
 await synthetic(payload, () => wake)
 assert.equal(syntheticLocked, true, 'a synthetic wake must also lock before inference')
+// DSH 0.4 的 pre-step 会追加 runtime-context；它会进入推理，因此同样必须在推理前锁定。
+syntheticLocked = false
+const runtimeWake = { kind: 'enter', messages: [{ role: 'user', source: { kind: 'runtime-context' } }] }
+await synthetic(payload, () => runtimeWake)
+assert.equal(syntheticLocked, true, 'a runtime-context step must also lock before inference')
 const diskFailure = lockOnInput({ lock() { throw new Error('disk unavailable') } })
 await assert.rejects(diskFailure(payload, () => wake), /disk unavailable/)
 const { canTakeOver } = await import('../lib/privacy-service.js')

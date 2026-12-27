@@ -189,7 +189,7 @@ function createBlocks() {
   }
 }
 
-function createHarness() {
+function createHarness({ legacyRemoteKeys = false } = {}) {
   const react = createReactRuntime()
   const sandbox = {
     window: { __ModuleLoader__: { load: (definition) => { sandbox.bundle = definition } } },
@@ -238,6 +238,13 @@ function createHarness() {
       return next.promise
     },
   }
+  const panelRemote = {
+    state() {
+      return Promise.resolve({ ok: true, value: { toolTotal: 0 } })
+    },
+  }
+  const privacyRemoteKey = legacyRemoteKeys ? 'remote.toolboxPrivacy' : 'remote:toolboxPrivacy'
+  const panelRemoteKey = legacyRemoteKeys ? 'remote.toolbox' : 'remote:toolbox'
   const ctx = {
     effect(fn) {
       const dispose = fn()
@@ -246,7 +253,8 @@ function createHarness() {
     on: () => () => {},
     get(key) {
       if (key === 'conversation') return { blocks: blocks.api }
-      if (key === 'remote.toolboxPrivacy') return remote
+      if (key === privacyRemoteKey) return remote
+      if (key === panelRemoteKey) return panelRemote
       return undefined
     },
     locale: {
@@ -940,6 +948,45 @@ function snapshot(flags) {
   await settle()
   assert.equal(harness2.blocks.current('s-clean'), undefined)
   assert.equal(harness2.remoteCalls.confirm.length, 0, '已卸载/被替换的旧读取不得再发 confirm')
+}
+
+// ── 12. Remote 关联键：0.4 用冒号，保留 0.3 点号回退 ─────────────────────────
+{
+  const harness = createHarness()
+  const main = harness.registered.find(row => row.options.name === 'main')
+  assert.ok(main, '没有注册 main')
+  const { call } = main.options.inject()
+  assert.deepEqual(await call('state'), { toolTotal: 0 }, '新版 Remote 键应为 remote:toolbox')
+
+  const get1 = harness.expectGet()
+  const confirm1 = harness.expectConfirm()
+  harness.mount('s-colon')
+  await settle()
+  assert.deepEqual(harness.remoteCalls.get, [{ sessionId: 's-colon' }], '新版 Remote 键应为 remote:toolboxPrivacy')
+  get1.resolve(snapshot())
+  await settle()
+  confirm1.resolve(snapshot())
+  await settle()
+  assert.equal(harness.remoteCalls.confirm.length, 1)
+}
+
+{
+  const harness = createHarness({ legacyRemoteKeys: true })
+  const main = harness.registered.find(row => row.options.name === 'main')
+  assert.ok(main, '没有注册 main')
+  const { call } = main.options.inject()
+  assert.deepEqual(await call('state'), { toolTotal: 0 }, 'DSH 0.3 仍应通过 remote.toolbox 调用面板')
+
+  const get1 = harness.expectGet()
+  const confirm1 = harness.expectConfirm()
+  harness.mount('s-legacy')
+  await settle()
+  assert.deepEqual(harness.remoteCalls.get, [{ sessionId: 's-legacy' }], 'DSH 0.3 仍应通过 remote.toolboxPrivacy 读取开关')
+  get1.resolve(snapshot())
+  await settle()
+  confirm1.resolve(snapshot())
+  await settle()
+  assert.equal(harness.remoteCalls.confirm.length, 1)
 }
 
 console.log('client switches: all assertions passed')

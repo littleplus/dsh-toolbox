@@ -1,6 +1,6 @@
 {
   "name": "@littleplus/dsh-toolbox",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Group globally registered tools in the profile patch: leave them alone, hide them, or expose them on demand behind one gateway tool.",
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
   ],
   "engines": {
     "node": ">=20",
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.3.0-rc.1 || ^0.4.0-rc.1"
   },
   "peerDependencies": { "@openviking/dsh-memory-plugin": "1.0.6" },
   "peerDependenciesMeta": { "@openviking/dsh-memory-plugin": { "optional": true } },
